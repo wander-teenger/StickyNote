@@ -221,3 +221,30 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ScreeTool local data and published binaries
+/data/
+/app/
+/.dotnet/
+*.tmp
+*.lnk
+
+# Local secrets and credentials
+.env
+.env.*
+secrets.json
+credentials.json
+*.local.json
+*.pem
+*.key
+*.p12
+
+# .NET build and editor outputs
+[Bb]in/
+[Oo]bj/
+.vs/
+*.user
+*.suo
+
+# Windows build manifest required by ScreeTool
+!/src/app.manifest
