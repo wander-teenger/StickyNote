@@ -66,7 +66,7 @@ internal sealed class TodoStore
     public bool Delete(Guid id)
     {
         int index = _items.FindIndex(item => item.Id == id);
-        if (index < 0)
+        if (index < 0 || !_items[index].Completed)
             return false;
 
         List<TodoItem> updated = [.. _items];

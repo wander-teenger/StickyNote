@@ -6,9 +6,6 @@ internal sealed partial class WidgetForm : Form
 {
     private static readonly Color Surface = Color.FromArgb(36, 41, 46);
     private static readonly Color InputOutline = Color.FromArgb(93, 126, 152);
-    private static readonly Color Ink = Color.FromArgb(66, 167, 238);
-    private static readonly Color Muted = Color.FromArgb(82, 154, 204);
-    private static readonly Color Accent = Color.FromArgb(143, 182, 170);
     private static readonly Color ButtonFill = Color.FromArgb(31, 47, 54);
     private static readonly Color ButtonHover = Color.FromArgb(40, 54, 63);
     private static readonly Color ButtonPressed = Color.FromArgb(28, 42, 49);
@@ -16,9 +13,7 @@ internal sealed partial class WidgetForm : Form
     private static readonly Color Divider = Color.FromArgb(56, 68, 74);
     private static readonly Color Selection = Color.FromArgb(37, 50, 59);
     private static readonly Color CompletedSelection = Color.FromArgb(36, 42, 47);
-    private static readonly Color CompletedInk = Color.FromArgb(84, 155, 196);
     private static readonly Color DeleteHover = Color.FromArgb(76, 46, 52);
-    private static readonly Color ErrorText = Color.FromArgb(234, 167, 160);
 
     private readonly TodoStore _store;
     private readonly Label _title = new();
@@ -26,7 +21,7 @@ internal sealed partial class WidgetForm : Form
     private readonly TextBox _input = new();
     private readonly Label _inputHint = new();
     private readonly Button _add = new();
-    private readonly ListBox _list = new();
+    private readonly TodoList _list = new();
     private readonly Label _empty = new();
     private readonly Label _error = new();
     private readonly ToolTip _tip = new();
@@ -47,23 +42,22 @@ internal sealed partial class WidgetForm : Form
         StartPosition = FormStartPosition.Manual;
         AutoScaleMode = AutoScaleMode.None;
         BackColor = Surface;
-        ForeColor = Ink;
+        Opacity = 0.68;
         Font = _body;
         DoubleBuffered = true;
+        ResizeRedraw = true;
         AccessibleName = "桌面待办";
 
         _title.Text = "桌面待办";
         _title.Font = _heading;
         _title.TextAlign = ContentAlignment.MiddleLeft;
         _count.Font = _small;
-        _count.ForeColor = Muted;
         _count.TextAlign = ContentAlignment.MiddleRight;
 
         _input.AccessibleName = "待办事项";
         _input.MaxLength = 200;
         _input.BorderStyle = BorderStyle.None;
         _input.BackColor = Surface;
-        _input.ForeColor = Ink;
         _input.TabIndex = 0;
         _input.TextChanged += (_, _) => UpdateInputHint();
         _input.GotFocus += (_, _) => UpdateInputHint();
@@ -78,13 +72,12 @@ internal sealed partial class WidgetForm : Form
         _inputHint.Text = "输入待办事项";
         _inputHint.Font = _small;
         _inputHint.BackColor = Surface;
-        _inputHint.ForeColor = Muted;
         _inputHint.TextAlign = ContentAlignment.MiddleLeft;
         _inputHint.Cursor = Cursors.IBeam;
         _inputHint.MouseDown += (_, e) =>
         {
             if (e.Button == MouseButtons.Left)
-                _input.Focus();
+                FocusInput();
         };
 
         _add.Text = "添加";
@@ -96,16 +89,11 @@ internal sealed partial class WidgetForm : Form
         _add.FlatAppearance.MouseDownBackColor = ButtonPressed;
         _add.UseVisualStyleBackColor = false;
         _add.BackColor = ButtonFill;
-        _add.ForeColor = Ink;
         _add.Cursor = Cursors.Hand;
         _add.Click += (_, _) => AddItem();
 
-        _list.AccessibleName = "待办列表。按空格切换所选事项的完成状态。";
+        _list.AccessibleName = "待办列表。按空格切换完成状态。完成后可使用右侧删除按钮。";
         _list.TabIndex = 2;
-        _list.DisplayMember = nameof(TodoItem.Text);
-        _list.BorderStyle = BorderStyle.None;
-        _list.DrawMode = DrawMode.OwnerDrawFixed;
-        _list.IntegralHeight = false;
         _list.BackColor = Surface;
         _list.DrawItem += DrawTodo;
         _list.MouseClick += ClickTodo;
@@ -128,17 +116,16 @@ internal sealed partial class WidgetForm : Form
         _list.LostFocus += (_, _) => _spaceDown = false;
         _list.MouseMove += (_, e) =>
         {
-            int index = HitItem(e.Location);
+            int index = _list.IndexFromPoint(e.Location);
             bool overDelete = index >= 0 && DeleteBounds(_list.GetItemRectangle(index)).Contains(e.Location);
             UpdateItemHover(index, overDelete);
         };
         _list.MouseLeave += (_, _) => UpdateItemHover(-1, false);
+        _list.ViewportScrolled += (_, _) => UpdateItemHover(-1, false);
 
         _empty.Text = "暂无待办";
-        _empty.ForeColor = Muted;
         _empty.Font = _small;
         _empty.TextAlign = ContentAlignment.MiddleCenter;
-        _error.ForeColor = ErrorText;
         _error.Font = _small;
         _error.TextAlign = ContentAlignment.MiddleLeft;
         _error.Visible = false;
@@ -149,12 +136,28 @@ internal sealed partial class WidgetForm : Form
             control.ContextMenuStrip = _menu;
 
         ConfigurePositionControls();
-        Controls.AddRange([_title, _count, _positionButton, _input, _inputHint, _add, _list, _empty, _error]);
+        ConfigurePalette();
+        Controls.AddRange([_title, _paletteButton, _count, _positionButton, _input, _inputHint, _add, _list,
+            _empty, _error]);
         _inputHint.BringToFront();
         RefreshItems();
     }
 
     protected override bool ShowWithoutActivation => true;
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        base.OnMouseDown(e);
+        if (e.Button == MouseButtons.Left && InputFrame.Contains(e.Location))
+            FocusInput();
+    }
+
+    private void FocusInput()
+    {
+        if (!ContainsFocus)
+            Activate();
+        _input.Focus();
+    }
 
     protected override CreateParams CreateParams
     {
@@ -187,15 +190,17 @@ internal sealed partial class WidgetForm : Form
         int buttonWidth = Px(62);
         int inputWidth = Math.Max(0, innerWidth - buttonWidth - Px(8));
         int positionButtonLeft = ClientSize.Width - padding - Px(32);
-        _title.SetBounds(padding, Px(14), Math.Max(0, innerWidth - Px(122)), Px(32));
+        int paletteSize = Px(26);
+        int paletteGap = Px(4);
+        int titleWidth = Math.Min(_title.PreferredWidth, Math.Max(0, innerWidth - Px(122) - paletteSize - paletteGap));
+        _title.SetBounds(padding, Px(14), titleWidth, Px(32));
+        _paletteButton.SetBounds(_title.Right + paletteGap, Px(17), paletteSize, paletteSize);
         _count.SetBounds(positionButtonLeft - Px(90), Px(14), Px(82), Px(32));
         _positionButton.SetBounds(positionButtonLeft, Px(14), Px(32), Px(32));
         _add.SetBounds(ClientSize.Width - padding - buttonWidth, Px(58), buttonWidth, Px(34));
         _input.SetBounds(padding + Px(10), Px(58) + (Px(34) - _input.PreferredHeight) / 2,
             Math.Max(0, inputWidth - Px(20)), _input.PreferredHeight);
         _inputHint.Bounds = _input.Bounds;
-        if (_list.ItemHeight != Px(36))
-            _list.ItemHeight = Px(36);
         _list.SetBounds(padding, Px(106), innerWidth, Math.Max(0, ClientSize.Height - Px(_error.Visible ? 138 : 121)));
         _empty.Bounds = _list.Bounds;
         _error.SetBounds(padding, ClientSize.Height - Px(30), innerWidth, Px(20));
@@ -207,6 +212,7 @@ internal sealed partial class WidgetForm : Form
         using var panelBorder = new Pen(Border);
         e.Graphics.DrawRectangle(panelBorder, 0, 0, ClientSize.Width - 1, ClientSize.Height - 1);
         DrawInputOutline(e.Graphics);
+        DrawResizeGrip(e.Graphics);
     }
 
     private void DrawInputOutline(Graphics graphics)
@@ -240,20 +246,18 @@ internal sealed partial class WidgetForm : Form
         if (e.Index < 0)
             return;
 
-        var item = (TodoItem)_list.Items[e.Index];
+        var item = _list.Items[e.Index];
         bool selected = (e.State & DrawItemState.Selected) != 0;
         Color rowFill = selected ? (item.Completed ? CompletedSelection : Selection) : Surface;
         Color textColor = item.Completed ? CompletedInk : Ink;
         using var background = new SolidBrush(rowFill);
         using var line = new Pen(Divider);
-        using var check = new Pen(item.Completed ? CompletedInk : Accent, Px(1));
+        using var check = new Pen(textColor, Px(1));
         e.Graphics.FillRectangle(background, e.Bounds);
         DrawCheckbox(e.Graphics, e.Bounds, check, item.Completed);
         e.Graphics.DrawLine(line, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
-        TextRenderer.DrawText(e.Graphics, item.Text, _body, TextBounds(e.Bounds), textColor,
-            TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter |
-            TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-        DrawDelete(e.Graphics, DeleteBounds(e.Bounds), e.Index == _hoverItem && _hoverDelete);
+        _list.DrawRowText(e.Graphics, item.Text, e.Bounds, textColor);
+        DrawDelete(e.Graphics, DeleteBounds(e.Bounds), item.Completed, e.Index == _hoverItem && _hoverDelete);
         if ((e.State & DrawItemState.Focus) != 0)
             e.Graphics.DrawRectangle(check, Rectangle.Inflate(e.Bounds, -1, -1));
     }
@@ -275,42 +279,38 @@ internal sealed partial class WidgetForm : Form
         });
     }
 
-    private void DrawDelete(Graphics graphics, Rectangle bounds, bool hovered)
+    private void DrawDelete(Graphics graphics, Rectangle bounds, bool enabled, bool hovered)
     {
-        if (hovered)
+        bool highlighted = enabled && hovered;
+        if (highlighted)
         {
             using var fill = new SolidBrush(DeleteHover);
             graphics.FillRectangle(fill, Rectangle.Inflate(bounds, -Px(4), -Px(5)));
         }
 
-        TextRenderer.DrawText(graphics, "×", _body, bounds, hovered ? Ink : Muted,
+        Color color = highlighted ? Ink : enabled ? Muted : DeleteDisabled;
+        TextRenderer.DrawText(graphics, "×", _body, bounds, color,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
     }
 
-    private Rectangle DeleteBounds(Rectangle row) => new(row.Right - Px(34), row.Top, Px(34), row.Height);
-
-    private Rectangle TextBounds(Rectangle row) =>
-        new(row.Left + Px(33), row.Top, Math.Max(0, row.Width - Px(71)), row.Height);
-
-    private int HitItem(Point location)
-    {
-        int index = _list.IndexFromPoint(location);
-        return index >= 0 && _list.GetItemRectangle(index).Contains(location) ? index : -1;
-    }
+    private Rectangle DeleteBounds(Rectangle row) => new(row.Right - Px(34), row.Top, Px(34), Px(36));
 
     private void ClickTodo(object? sender, MouseEventArgs e)
     {
         if (e.Button != MouseButtons.Left)
             return;
 
-        int index = HitItem(e.Location);
+        int index = _list.IndexFromPoint(e.Location);
         if (index < 0)
             return;
 
         var row = _list.GetItemRectangle(index);
         if (DeleteBounds(row).Contains(e.Location))
-            UpdateItem(index, _store.Delete);
-        else if (e.X < row.Left + Px(31))
+        {
+            if (_list.Items[index].Completed)
+                UpdateItem(index, _store.Delete);
+        }
+        else if (e.X < row.Left + Px(31) && e.Y < row.Top + Px(36))
             UpdateItem(index, _store.ToggleCompleted);
     }
 
@@ -321,11 +321,10 @@ internal sealed partial class WidgetForm : Form
 
         _hoverItem = index;
         _hoverDelete = overDelete;
-        string text = index >= 0 ? ((TodoItem)_list.Items[index]).Text : "";
-        bool truncated = index >= 0 &&
-            TextRenderer.MeasureText(text, _body).Width > TextBounds(_list.GetItemRectangle(index)).Width;
-        _tip.SetToolTip(_list, overDelete ? "删除待办" : truncated ? text : "");
-        _list.Cursor = overDelete ? Cursors.Hand : Cursors.Default;
+        bool canDelete = overDelete && _list.Items[index].Completed;
+        string tooltip = overDelete ? (canDelete ? "删除待办" : "勾选完成后可删除") : "";
+        _tip.SetToolTip(_list, tooltip);
+        _list.Cursor = canDelete ? Cursors.Hand : Cursors.Default;
         _list.Invalidate();
     }
 
@@ -337,7 +336,7 @@ internal sealed partial class WidgetForm : Form
                 return;
             _input.Clear();
             RefreshItems();
-            _list.TopIndex = Math.Max(0, _store.Items.Count - 1);
+            _list.ScrollToItem(_store.Items.Count - 1);
             _input.Focus();
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
@@ -350,14 +349,14 @@ internal sealed partial class WidgetForm : Form
     {
         try
         {
-            if (!change(((TodoItem)_list.Items[index]).Id))
+            if (!change(_list.Items[index].Id))
                 return;
-            int top = _list.TopIndex;
+            int scroll = _list.ScrollOffset;
             RefreshItems();
             if (_list.Items.Count > 0)
             {
                 _list.SelectedIndex = Math.Min(index, _list.Items.Count - 1);
-                _list.TopIndex = Math.Min(top, _list.Items.Count - 1);
+                _list.ScrollOffset = scroll;
             }
             else
             {
@@ -373,11 +372,7 @@ internal sealed partial class WidgetForm : Form
     private void RefreshItems()
     {
         UpdateItemHover(-1, false);
-        _list.BeginUpdate();
-        _list.Items.Clear();
-        foreach (var item in _store.Items)
-            _list.Items.Add(item);
-        _list.EndUpdate();
+        _list.SetItems(_store.Items);
         int pending = _store.Items.Count(item => !item.Completed);
         _count.Text = $"{pending} 项未完成";
         _empty.Visible = _store.Items.Count == 0;
@@ -400,6 +395,9 @@ internal sealed partial class WidgetForm : Form
         {
             _tip.Dispose();
             _menu.Dispose();
+            foreach (ToolStripItem item in _paletteMenu.Items)
+                item.Image?.Dispose();
+            _paletteMenu.Dispose();
             _heading.Dispose();
             _body.Dispose();
             _small.Dispose();

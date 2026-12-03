@@ -4,12 +4,47 @@ using System.Text.Json.Serialization;
 
 namespace ScreeTool;
 
+[Flags]
+internal enum ResizeEdges
+{
+    None = 0,
+    Left = 1,
+    Top = 2,
+    Right = 4,
+    Bottom = 8
+}
+
 internal sealed record WidgetPosition(bool Locked = true, int? X = null, int? Y = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? TextColorArgb { get; init; }
+
+    // Dimensions are saved at 96 DPI so they scale when moved to another display.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? Width { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? Height { get; init; }
+
     [JsonIgnore]
     public Point? Location => X is int x && Y is int y ? new Point(x, y) : null;
 
     public WidgetPosition WithLocation(Point location) => this with { X = location.X, Y = location.Y };
+
+    public static Rectangle Resize(Rectangle start, Size delta, Rectangle workArea, Size minimum, ResizeEdges edges)
+    {
+        int minWidth = Math.Min(minimum.Width, start.Width);
+        int minHeight = Math.Min(minimum.Height, start.Height);
+        int left = (edges & ResizeEdges.Left) != 0
+            ? Math.Clamp(start.Left + delta.Width, workArea.Left, start.Right - minWidth) : start.Left;
+        int top = (edges & ResizeEdges.Top) != 0
+            ? Math.Clamp(start.Top + delta.Height, workArea.Top, start.Bottom - minHeight) : start.Top;
+        int right = (edges & ResizeEdges.Right) != 0
+            ? Math.Clamp(start.Right + delta.Width, start.Left + minWidth, workArea.Right) : start.Right;
+        int bottom = (edges & ResizeEdges.Bottom) != 0
+            ? Math.Clamp(start.Bottom + delta.Height, start.Top + minHeight, workArea.Bottom) : start.Bottom;
+        return Rectangle.FromLTRB(left, top, right, bottom);
+    }
 
     public static Rectangle Fit(Rectangle workArea, Size size, int margin, Point? preferred)
     {
